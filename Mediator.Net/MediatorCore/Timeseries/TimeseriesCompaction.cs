@@ -3,11 +3,11 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Globalization;
-using System.IO;
-using Ifak.Fast.Json;
-using Ifak.Fast.Json.Linq;
+using System.Text;
+using System.Text.Json;
 
 namespace Ifak.Fast.Mediator.Timeseries;
 
@@ -16,90 +16,131 @@ namespace Ifak.Fast.Mediator.Timeseries;
 /// Equidistant series are stored as start time + interval + values:
 ///   constant values: {"s":"2026-09-14T17:10Z","i":"5min","n":24,"v":0}
 ///   varying values:  {"s":"2026-09-14T17:10Z","i":"5min","v":[1.2,3.4,null]}
-/// All other values are stored unchanged.
+/// All other values are stored unchanged. Entry values are copied as raw JSON text
+/// (System.Text.Json GetRawText) so that compaction is lossless.
 /// </summary>
 public static class TimeseriesCompaction
 {
     public static DataValue Encode(DataValue value) {
 
-        TimeseriesEntry[]? entries;
+        if (!value.IsArray) return value;
+
         try {
-            entries = value.Object<TimeseriesEntry[]>();
+            using JsonDocument doc = JsonDocument.Parse(value.JSON);
+            JsonElement array = doc.RootElement;
+            int count = array.GetArrayLength();
+            if (count < 2) return value;
+
+            var times = new long[count];
+            var values = new string[count];
+            int k = 0;
+            foreach (JsonElement entry in array.EnumerateArray()) {
+                if (!TryReadEntry(entry, out times[k], out values[k])) return value;
+                k += 1;
+            }
+
+            long interval = times[1] - times[0];
+            if (interval <= 0) return value;
+
+            bool allEqual = true;
+            for (k = 1; k < count; ++k) {
+                if (times[k] - times[k - 1] != interval) return value;
+                if (allEqual && values[k] != values[0]) {
+                    allEqual = false;
+                }
+            }
+
+            // Raw values come from GetRawText of the parsed document, so they need no validation:
+            const bool skipValidation = true;
+            var buffer = new ArrayBufferWriter<byte>();
+            using (var writer = new Utf8JsonWriter(buffer)) {
+                writer.WriteStartObject();
+                writer.WriteString("s", FormatTimestamp(Timestamp.FromJavaTicks(times[0])));
+                writer.WriteString("i", Duration.FromMilliseconds(interval).ToString().Replace(" ", ""));
+                if (allEqual) {
+                    writer.WriteNumber("n", count);
+                    writer.WritePropertyName("v");
+                    writer.WriteRawValue(values[0], skipValidation);
+                }
+                else {
+                    writer.WriteStartArray("v");
+                    foreach (string v in values) {
+                        writer.WriteRawValue(v, skipValidation);
+                    }
+                    writer.WriteEndArray();
+                }
+                writer.WriteEndObject();
+            }
+            return DataValue.FromJSON(Encoding.UTF8.GetString(buffer.WrittenSpan));
         }
         catch (Exception) {
+            // e.g. invalid JSON or NaN/Infinity literals, which System.Text.Json rejects
             return value;
         }
+    }
 
-        if (entries == null || entries.Length < 2) return value;
+    // Accepts only entries that TimeseriesEntryConverter would read without losing information:
+    // an object with exactly the properties "Time" (ISO 8601 string or Java ticks) and "Value".
+    private static bool TryReadEntry(JsonElement entry, out long time, out string value) {
+        time = 0;
+        value = "";
+        if (entry.ValueKind != JsonValueKind.Object) return false;
 
-        Timestamp start = entries[0].Time;
-        long interval = entries[1].Time.JavaTicks - start.JavaTicks;
-        if (interval <= 0) return value;
-
-        string firstValue = entries[0].Value.JSON;
-        bool allEqual = true;
-
-        for (int k = 1; k < entries.Length; ++k) {
-            if (entries[k].Time.JavaTicks - entries[k - 1].Time.JavaTicks != interval) return value;
-            if (allEqual && entries[k].Value.JSON != firstValue) {
-                allEqual = false;
+        bool hasTime = false;
+        bool hasValue = false;
+        foreach (JsonProperty prop in entry.EnumerateObject()) {
+            if (prop.Name == "Time" && !hasTime) {
+                JsonElement t = prop.Value;
+                if (t.ValueKind == JsonValueKind.String) {
+                    time = Timestamp.FromISO8601(t.GetString()!).JavaTicks;
+                }
+                else if (t.ValueKind != JsonValueKind.Number || !t.TryGetInt64(out time)) {
+                    return false;
+                }
+                hasTime = true;
             }
-        }
-
-        var sw = new StringWriter(CultureInfo.InvariantCulture);
-        using (var writer = new JsonTextWriter(sw)) {
-            writer.WriteStartObject();
-            writer.WritePropertyName("s");
-            writer.WriteValue(FormatTimestamp(start));
-            writer.WritePropertyName("i");
-            writer.WriteValue(Duration.FromMilliseconds(interval).ToString().Replace(" ", ""));
-            if (allEqual) {
-                writer.WritePropertyName("n");
-                writer.WriteValue(entries.Length);
-                writer.WritePropertyName("v");
-                writer.WriteRawValue(firstValue);
+            else if (prop.Name == "Value" && !hasValue) {
+                value = prop.Value.GetRawText();
+                hasValue = true;
             }
             else {
-                writer.WritePropertyName("v");
-                writer.WriteStartArray();
-                foreach (TimeseriesEntry entry in entries) {
-                    writer.WriteRawValue(entry.Value.JSON);
-                }
-                writer.WriteEndArray();
+                return false;
             }
-            writer.WriteEndObject();
         }
-        return DataValue.FromJSON(sw.ToString());
+        return hasTime && hasValue;
     }
 
     public static DataValue Decode(DataValue value) {
 
-        string json = value.JSON;
-        if (!StartsWithObject(json)) return value;
+        if (!value.IsObject) return value;
 
         try {
-            using var reader = new JsonTextReader(new StringReader(json)) { DateParseHandling = DateParseHandling.None };
-            JObject obj = JObject.Load(reader);
-            if (obj["s"] is not JValue sToken || obj["i"] is not JValue iToken || !obj.TryGetValue("v", out JToken? vToken)) {
+            using JsonDocument doc = JsonDocument.Parse(value.JSON);
+            JsonElement obj = doc.RootElement;
+            if (!obj.TryGetProperty("s", out JsonElement sElem) || sElem.ValueKind != JsonValueKind.String ||
+                !obj.TryGetProperty("i", out JsonElement iElem) || iElem.ValueKind != JsonValueKind.String ||
+                !obj.TryGetProperty("v", out JsonElement vElem)) {
                 return value;
             }
 
-            Timestamp start = Timestamp.FromISO8601((string)sToken!);
-            long interval = Duration.Parse((string)iToken!).TotalMilliseconds;
+            Timestamp start = Timestamp.FromISO8601(sElem.GetString()!);
+            long interval = Duration.Parse(iElem.GetString()!).TotalMilliseconds;
 
             TimeseriesEntry[] entries;
-            if (obj.TryGetValue("n", out JToken? nToken)) {
-                int n = (int)nToken;
-                DataValue v = ToDataValue(vToken);
+            if (obj.TryGetProperty("n", out JsonElement nElem)) {
+                int n = nElem.GetInt32();
+                DataValue v = DataValue.FromJSON(vElem.GetRawText());
                 entries = new TimeseriesEntry[n];
                 for (int k = 0; k < n; ++k) {
                     entries[k] = new TimeseriesEntry(Timestamp.FromJavaTicks(start.JavaTicks + k * interval), v);
                 }
             }
-            else if (vToken is JArray array) {
-                entries = new TimeseriesEntry[array.Count];
-                for (int k = 0; k < array.Count; ++k) {
-                    entries[k] = new TimeseriesEntry(Timestamp.FromJavaTicks(start.JavaTicks + k * interval), ToDataValue(array[k]));
+            else if (vElem.ValueKind == JsonValueKind.Array) {
+                entries = new TimeseriesEntry[vElem.GetArrayLength()];
+                int k = 0;
+                foreach (JsonElement item in vElem.EnumerateArray()) {
+                    entries[k] = new TimeseriesEntry(Timestamp.FromJavaTicks(start.JavaTicks + k * interval), DataValue.FromJSON(item.GetRawText()));
+                    k += 1;
                 }
             }
             else {
@@ -137,15 +178,6 @@ public static class TimeseriesCompaction
             data[i] = x.WithValue(Decode(x.V));
         }
         return data;
-    }
-
-    private static DataValue ToDataValue(JToken token) => DataValue.FromJSON(token.ToString(Formatting.None));
-
-    private static bool StartsWithObject(string json) {
-        foreach (char c in json) {
-            if (!char.IsWhiteSpace(c)) return c == '{';
-        }
-        return false;
     }
 
     internal static string FormatTimestamp(Timestamp t) {

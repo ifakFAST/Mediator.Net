@@ -88,6 +88,25 @@ public sealed class Test_TimeseriesCompaction
     }
 
     [Fact]
+    public void ValueTextPreservedExactly() {
+        DataValue series = DataValue.FromJSON(
+            "[{\"Time\":\"2026-09-14T17:10:00Z\",\"Value\":1.10}," +
+            "{\"Time\":\"2026-09-14T17:15:00Z\",\"Value\":0.12345678901234567890123}," +
+            "{\"Time\":\"2026-09-14T17:20:00Z\",\"Value\":1e5}]");
+        DataValue encoded = TimeseriesCompaction.Encode(series);
+        Assert.Equal("{\"s\":\"2026-09-14T17:10Z\",\"i\":\"5min\",\"v\":[1.10,0.12345678901234567890123,1e5]}", encoded.JSON);
+        Assert.Contains("\"Value\":0.12345678901234567890123", TimeseriesCompaction.Decode(encoded).JSON);
+    }
+
+    [Fact]
+    public void EntriesWithExtraPropertiesUnchanged() {
+        DataValue series = DataValue.FromJSON(
+            "[{\"Time\":\"2026-09-14T17:10:00Z\",\"Value\":1,\"Q\":\"Bad\"}," +
+            "{\"Time\":\"2026-09-14T17:15:00Z\",\"Value\":2,\"Q\":\"Good\"}]");
+        Assert.Equal(series, TimeseriesCompaction.Encode(series));
+    }
+
+    [Fact]
     public void ChannelStoresCompactAndReadsExpanded() {
         using var folder = new TemporaryFolder();
         var db = new SQLiteTimeseriesDB();
