@@ -96,6 +96,11 @@ namespace Ifak.Fast.Mediator.Timeseries.Postgres
             return new PostgresChannel(connection!, entry.Value.MakeInfo(), entry.Value.DataTableName);
         }
 
+        public override ChannelInfo? GetChannelInfo(string objectID, string variable) {
+            CheckDbOpen();
+            return GetChannelDescription(objectID, variable)?.MakeInfo();
+        }
+
         public override bool RemoveChannel(string objectID, string variable) {
             CheckDbOpen();
 

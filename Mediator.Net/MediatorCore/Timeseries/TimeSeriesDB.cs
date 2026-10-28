@@ -35,6 +35,8 @@ namespace Ifak.Fast.Mediator.Timeseries
 
         public abstract Channel GetChannel(string objectID, string variable);
 
+        public abstract ChannelInfo? GetChannelInfo(string objectID, string variable);
+
         public abstract bool RemoveChannel(string objectID, string variable);
 
         protected (string name, string value) SplitSetting(string setting) {

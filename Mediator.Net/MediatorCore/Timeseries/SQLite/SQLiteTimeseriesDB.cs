@@ -249,6 +249,11 @@ namespace Ifak.Fast.Mediator.Timeseries.SQLite
             return new SQLiteChannel(connection!, entry.Value.MakeInfo(), entry.Value.DataTableName, this);
         }
 
+        public override ChannelInfo? GetChannelInfo(string objectID, string variable) {
+            CheckDbOpen();
+            return GetChannelDescription(objectID, variable)?.MakeInfo();
+        }
+
         public override bool RemoveChannel(string objectID, string variable) {
             CheckDbOpen();
 

@@ -495,14 +495,15 @@ public class HistoryDBWorker
                 return ch;
             }
             else {
-                Channel res = WrapChannelForArchiveSupport(GetDbOrThrow().GetChannel(v.Object.LocalObjectID, v.Name));
+                TimeSeriesDB db = GetDbOrThrow();
+                Channel res = WrapChannel(db.GetChannel(v.Object.LocalObjectID, v.Name), GetChannelType(db, v));
                 mapChannels[v] = res;
                 return res;
             }
         }
 
-        private Channel WrapChannelForArchiveSupport(Channel channel) {
-            return DoWrapChannelForArchiveSupport(channel, archiveSupport, archiveStorage);
+        private Channel WrapChannel(Channel channel, DataType type) {
+            return DoWrapChannel(channel, type, archiveSupport, archiveStorage);
         }
     }
 
@@ -1195,7 +1196,7 @@ public class HistoryDBWorker
                 Channel[] channels = db.CreateChannels(newChannels);
                 logger.Debug("Created {0} channels completed in {1} ms", count, swCreate.ElapsedMilliseconds);
                 for (int i = 0; i < nonExisting.Count; ++i) {
-                    mapChannels[nonExisting[i].Value.Variable] = WrapChannelForArchiveSupport(channels[i]);
+                    mapChannels[nonExisting[i].Value.Variable] = WrapChannel(channels[i], newChannels[i].Type);
                 }
             }
 
@@ -1248,7 +1249,8 @@ public class HistoryDBWorker
             return value;
         }
         else {
-            Channel res = WrapChannelForArchiveSupport(GetDbOrThrow().GetChannel(v.Object.LocalObjectID, v.Name));
+            TimeSeriesDB db = GetDbOrThrow();
+            Channel res = WrapChannel(db.GetChannel(v.Object.LocalObjectID, v.Name), GetChannelType(db, v));
             mapChannels[v] = res;
             return res;
         }
@@ -1259,13 +1261,24 @@ public class HistoryDBWorker
         if (db.ExistsChannel(v.Object.LocalObjectID, v.Name))
             return GetChannelOrThrow(v);
 
-        Channel res = WrapChannelForArchiveSupport(db.CreateChannel(new ChannelInfo(v.Object.LocalObjectID, v.Name, varDesc.Type)));
+        Channel res = WrapChannel(db.CreateChannel(new ChannelInfo(v.Object.LocalObjectID, v.Name, varDesc.Type)), varDesc.Type);
         mapChannels[v] = res;
         return res;
     }
 
-    private Channel WrapChannelForArchiveSupport(Channel channel) {
-        return DoWrapChannelForArchiveSupport(channel, archiveSupport, archiveStorage);
+    private Channel WrapChannel(Channel channel, DataType type) {
+        return DoWrapChannel(channel, type, archiveSupport, archiveStorage);
+    }
+
+    private static DataType GetChannelType(TimeSeriesDB db, VariableRef v) {
+        ChannelInfo info = db.GetChannelInfo(v.Object.LocalObjectID, v.Name) ?? throw new Exception($"No channel found for {v}");
+        return info.Type;
+    }
+
+    // Timeseries values are stored compacted (TimeseriesCompaction), in the main DB as well as in the archive
+    private static Channel DoWrapChannel(Channel channel, DataType type, ArchiveSupportInfo? archiveSupport, StorageBase? storage) {
+        Channel res = DoWrapChannelForArchiveSupport(channel, archiveSupport, storage);
+        return type == DataType.Timeseries ? new TimeseriesCompactChannel(res) : res;
     }
 
     private static Channel DoWrapChannelForArchiveSupport(Channel channel, ArchiveSupportInfo? archiveSupport, StorageBase? storage) {
