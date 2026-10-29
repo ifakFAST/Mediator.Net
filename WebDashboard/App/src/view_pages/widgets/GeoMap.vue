@@ -104,6 +104,7 @@ interface GeoJsonObj {
 interface GeoJsonUrl {
   type: 'GeoJsonUrl'
   url: string
+  placeholderValues?: Record<string, unknown> // values for ${name} placeholders in string values of the loaded GeoJSON
   setVariableValues?: Record<string, string>
   setWidgetTitleVarValues?: Record<string, string>
 }
@@ -172,6 +173,41 @@ function createColorMapper(colorRanges?: ColorMapRangeInput[], scale?: number): 
     }
     return null
   }
+}
+
+const placeholderRegex = /\$\{([^}]+)\}/g
+const singlePlaceholderRegex = /^\$\{([^}]+)\}$/
+
+function placeholderValueToString(value: unknown): string {
+  return typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value)
+}
+
+// Replaces ${name} placeholders in all string values (not keys) of a parsed JSON tree, modifying it in place.
+// A string consisting of a single placeholder is replaced by the raw value, preserving its JSON type.
+// Placeholders without a value are left unchanged.
+function replacePlaceholders(node: any, values: Record<string, unknown>): any {
+  if (typeof node === 'string') {
+    if (!node.includes('${')) {
+      return node
+    }
+    const single = node.match(singlePlaceholderRegex)
+    if (single && Object.hasOwn(values, single[1])) {
+      return values[single[1]]
+    }
+    return node.replace(placeholderRegex, (match: string, name: string) => (Object.hasOwn(values, name) ? placeholderValueToString(values[name]) : match))
+  }
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) {
+      node[i] = replacePlaceholders(node[i], values)
+    }
+    return node
+  }
+  if (typeof node === 'object' && node !== null) {
+    for (const key of Object.keys(node)) {
+      node[key] = replacePlaceholders(node[key], values)
+    }
+  }
+  return node
 }
 
 function getConfiguredColorMap(layer: NamedLayerType): ColorMapRangeInput[] | undefined {
@@ -1011,11 +1047,16 @@ const loadLayerContent = async (layerObj: NamedLayerType): Promise<void> => {
           }
 
           const jsonStartTime = performance.now()
-          const geoJsonData = await response.json()
+          let geoJsonData = await response.json()
           const jsonEndTime = performance.now()
 
           if (abortController.signal.aborted) {
             return
+          }
+
+          const placeholderValues = geoJsonUrl.placeholderValues
+          if (placeholderValues && Object.keys(placeholderValues).length > 0) {
+            geoJsonData = replacePlaceholders(geoJsonData, placeholderValues)
           }
 
           frames.push({
