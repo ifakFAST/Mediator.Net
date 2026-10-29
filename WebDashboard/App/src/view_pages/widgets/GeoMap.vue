@@ -175,36 +175,76 @@ function createColorMapper(colorRanges?: ColorMapRangeInput[], scale?: number): 
   }
 }
 
-const placeholderRegex = /\$\{([^}]+)\}/g
-const singlePlaceholderRegex = /^\$\{([^}]+)\}$/
+type PlaceholderFunction = (arg: unknown) => unknown
 
-function placeholderValueToString(value: unknown): string {
-  return typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value)
+interface PlaceholderResult {
+  ok: boolean
+  value?: unknown
 }
 
-// Replaces ${name} placeholders in all string values (not keys) of a parsed JSON tree, modifying it in place.
-// A string consisting of a single placeholder is replaced by the raw value, preserving its JSON type.
-// Placeholders without a value are left unchanged.
-function replacePlaceholders(node: any, values: Record<string, unknown>): any {
+const placeholderRegex = /\$\{([^}]+)\}/g
+const singlePlaceholderRegex = /^\$\{([^}]+)\}$/
+const placeholderCallRegex = /^\s*([A-Za-z_]\w*)\s*\(\s*(.*?)\s*\)\s*$/
+const numberLiteralRegex = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/
+
+function placeholderValueToString(value: unknown): string {
+  if (value === null || value === undefined) {
+    return ''
+  }
+  return typeof value === 'object' ? JSON.stringify(value) : String(value)
+}
+
+// Resolves a placeholder expression: either a value name (rain) or a function call with a value name or number literal as argument (colorMap(rain)).
+function resolvePlaceholder(expr: string, values: Record<string, unknown>, functions: Record<string, PlaceholderFunction>): PlaceholderResult {
+  const call = expr.match(placeholderCallRegex)
+  if (!call) {
+    const name = expr.trim()
+    return Object.hasOwn(values, name) ? { ok: true, value: values[name] } : { ok: false }
+  }
+  const [, fnName, argExpr] = call
+  if (!Object.hasOwn(functions, fnName)) {
+    return { ok: false }
+  }
+  let arg: unknown
+  if (numberLiteralRegex.test(argExpr)) {
+    arg = Number(argExpr)
+  } else if (Object.hasOwn(values, argExpr)) {
+    arg = values[argExpr]
+  } else {
+    return { ok: false }
+  }
+  return { ok: true, value: functions[fnName](arg) }
+}
+
+// Replaces ${...} placeholders in all string values (not keys) of a parsed JSON tree, modifying it in place.
+// A string consisting of a single placeholder is replaced by the raw result, preserving its JSON type.
+// Placeholders that cannot be resolved are left unchanged.
+function replacePlaceholders(node: any, values: Record<string, unknown>, functions: Record<string, PlaceholderFunction>): any {
   if (typeof node === 'string') {
     if (!node.includes('${')) {
       return node
     }
     const single = node.match(singlePlaceholderRegex)
-    if (single && Object.hasOwn(values, single[1])) {
-      return values[single[1]]
+    if (single) {
+      const result = resolvePlaceholder(single[1], values, functions)
+      if (result.ok) {
+        return result.value ?? null
+      }
     }
-    return node.replace(placeholderRegex, (match: string, name: string) => (Object.hasOwn(values, name) ? placeholderValueToString(values[name]) : match))
+    return node.replace(placeholderRegex, (match: string, expr: string) => {
+      const result = resolvePlaceholder(expr, values, functions)
+      return result.ok ? placeholderValueToString(result.value) : match
+    })
   }
   if (Array.isArray(node)) {
     for (let i = 0; i < node.length; i++) {
-      node[i] = replacePlaceholders(node[i], values)
+      node[i] = replacePlaceholders(node[i], values, functions)
     }
     return node
   }
   if (typeof node === 'object' && node !== null) {
     for (const key of Object.keys(node)) {
-      node[key] = replacePlaceholders(node[key], values)
+      node[key] = replacePlaceholders(node[key], values, functions)
     }
   }
   return node
@@ -213,6 +253,19 @@ function replacePlaceholders(node: any, values: Record<string, unknown>): any {
 function getConfiguredColorMap(layer: NamedLayerType): ColorMapRangeInput[] | undefined {
   const configuredColorMap = layer.ColorMap ?? (layer as any).colorMap
   return configuredColorMap && configuredColorMap.length > 0 ? configuredColorMap : undefined
+}
+
+// Functions available in GeoJSON template placeholders, e.g. ${colorMap(rain)}
+function createPlaceholderFunctions(layer: NamedLayerType): Record<string, PlaceholderFunction> {
+  const functions: Record<string, PlaceholderFunction> = {}
+  const mapColor = createColorMapper(getConfiguredColorMap(layer))
+  if (mapColor) {
+    functions.colorMap = (arg: unknown): string | null => {
+      const value = typeof arg === 'number' ? arg : Number(arg)
+      return Number.isFinite(value) ? mapColor([value]) : null
+    }
+  }
+  return functions
 }
 
 function getConfiguredOpacity(layer: NamedLayerType): number | undefined {
@@ -1025,6 +1078,7 @@ const loadLayerContent = async (layerObj: NamedLayerType): Promise<void> => {
       }
 
       const frames: GeoJsonFrame[] = []
+      const placeholderFunctions = createPlaceholderFunctions(layerObj)
 
       for (const geoJsonUrl of dataArray as GeoJsonUrl[]) {
         if (abortController.signal.aborted) {
@@ -1056,7 +1110,7 @@ const loadLayerContent = async (layerObj: NamedLayerType): Promise<void> => {
 
           const placeholderValues = geoJsonUrl.placeholderValues
           if (placeholderValues && Object.keys(placeholderValues).length > 0) {
-            geoJsonData = replacePlaceholders(geoJsonData, placeholderValues)
+            geoJsonData = replacePlaceholders(geoJsonData, placeholderValues, placeholderFunctions)
           }
 
           frames.push({

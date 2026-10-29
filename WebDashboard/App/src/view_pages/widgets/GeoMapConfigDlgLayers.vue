@@ -255,10 +255,7 @@
                 </td>
                 <td>
                   <div class="d-flex align-center">
-                    <v-tooltip
-                      v-if="layer.Type === 'GeoTiff'"
-                      text="Edit color map"
-                    >
+                    <v-tooltip text="Edit color map">
                       <template #activator="{ props: tooltipProps }">
                         <v-btn
                           v-bind="tooltipProps"
@@ -270,17 +267,10 @@
                       </template>
                     </v-tooltip>
                     <span
-                      v-if="layer.Type === 'GeoTiff'"
                       class="ml-1 text-medium-emphasis"
                       style="min-width: 2ch"
                     >
                       {{ colorMapCount(layer) }}
-                    </span>
-                    <span
-                      v-else
-                      class="text-medium-emphasis"
-                    >
-                      -
                     </span>
                   </div>
                 </td>
@@ -396,10 +386,7 @@
                 </td>
                 <td>
                   <div class="d-flex align-center">
-                    <v-tooltip
-                      v-if="layer.Type === 'GeoTiff'"
-                      text="Edit color map"
-                    >
+                    <v-tooltip text="Edit color map">
                       <template #activator="{ props: tooltipProps }">
                         <v-btn
                           v-bind="tooltipProps"
@@ -411,17 +398,10 @@
                       </template>
                     </v-tooltip>
                     <span
-                      v-if="layer.Type === 'GeoTiff'"
                       class="ml-1 text-medium-emphasis"
                       style="min-width: 2ch"
                     >
                       {{ colorMapCount(layer) }}
-                    </span>
-                    <span
-                      v-else
-                      class="text-medium-emphasis"
-                    >
-                      -
                     </span>
                   </div>
                 </td>
@@ -494,6 +474,12 @@
         </v-card-title>
 
         <v-card-text>
+          <div
+            v-if="colorMapEditor.layer?.Type === 'GeoJson'"
+            class="mb-2 text-medium-emphasis"
+          >
+            Use <code>${colorMap(name)}</code> in the GeoJSON template to map the value of placeholder <code>name</code> to a color.
+          </div>
           <div class="d-flex mb-2">
             <v-tooltip text="Add range">
               <template #activator="{ props: tooltipProps }">
@@ -741,7 +727,7 @@ const isColorMapRangeOK = (range: config.ColorMapRange): boolean => {
 }
 
 const isLayerColorMapOK = (layer: config.NamedLayerType): boolean => {
-  return layer.Type !== 'GeoTiff' || !layer.ColorMap || layer.ColorMap.every(isColorMapRangeOK)
+  return !layer.ColorMap || layer.ColorMap.every(isColorMapRangeOK)
 }
 
 const isLayerOpacityOK = (layer: config.NamedLayerType): boolean => {
@@ -893,10 +879,6 @@ const SetLayerOpacity = (layer: config.NamedLayerType, value: unknown): void => 
 }
 
 const OpenColorMapEditor = (layer: config.NamedLayerType): void => {
-  if (layer.Type !== 'GeoTiff') {
-    return
-  }
-
   normalizeLayerColorMap(layer)
   colorMapEditor.value = {
     show: true,
