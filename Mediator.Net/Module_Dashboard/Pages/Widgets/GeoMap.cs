@@ -22,6 +22,7 @@ public class GeoMap : WidgetBaseWithConfig<GeoMapConfig>
     GeoMapConfig configuration => Config;
 
     private bool showLatest = true;
+    private Timestamp lastEnd = Timestamp.Max;
 
     public VariableRefUnresolved[] VariablesUnresolved {
         get => variablesUnresolved;
@@ -35,7 +36,7 @@ public class GeoMap : WidgetBaseWithConfig<GeoMapConfig>
         VariableRef[] newVariables = variablesUnresolved.Select(v => Context.ResolveVariableRef(v)).ToArray();
         if (!variables.SetEquals(newVariables)) {
             variables = [.. newVariables];
-            Task ignored = Connection.EnableVariableValueChangedEvents(SubOptions.OnlyValueAndQualityChanges(sendValueWithEvent: false), newVariables);
+            Task ignored = Connection.EnableVariableHistoryChangedEvents(newVariables);
         }
     }
 
@@ -70,17 +71,11 @@ public class GeoMap : WidgetBaseWithConfig<GeoMapConfig>
 
         showLatest = timeRange.Type == TimeType.Last;
         var variableResolved = Context.ResolveVariableRef(variable);
-        if (timeRange.Type == TimeType.Last && frameCount == 1) {
-            
-            VTQ vtq = await Connection.ReadVariable(variableResolved);
-            return ReqResult.OK([vtq.V]);
-        }
-        else {
-            Timestamp end = timeRange.GetEnd();
-            DataValue[] v = await ReadLatestOlderOrEqualT(variableResolved, end, frameCount);
-            if (v.Length == 0) return ReqResult.Bad($"No data found for t = {end}");
-            return ReqResult.OK(v);
-        }
+        Timestamp end = timeRange.GetEnd();
+        lastEnd = end;
+        DataValue[] v = await ReadLatestOlderOrEqualT(variableResolved, end, frameCount);
+        if (v.Length == 0) return ReqResult.Bad($"No data found for t = {end}");
+        return ReqResult.OK(v);
     }
 
     async Task<DataValue[]> ReadLatestOlderOrEqualT(VariableRef vref, Timestamp t, int frameCount) {
@@ -100,11 +95,12 @@ public class GeoMap : WidgetBaseWithConfig<GeoMapConfig>
         return ReqResult.OK();
     }
 
-    public override async Task OnVariableValueChanged(List<VariableValue> variableValues) {
-        if (!showLatest) return;
-        foreach (VariableValue variableValue in variableValues) {
-            VariableRef variable = variableValue.Variable;
+    public override async Task OnVariableHistoryChanged(List<HistoryChange> changes) {
+        foreach (VariableRef variable in changes.Select(ch => ch.Variable).Distinct()) {
             if (!variables.Contains(variable)) continue;
+            // In fixed time range mode, only changes at or before the end of the displayed range are relevant:
+            bool relevant = showLatest || changes.Any(ch => ch.Variable == variable && ch.ChangeStart <= lastEnd);
+            if (!relevant) continue;
             var payload = new {
                 Object = variable.Object,
                 Name = variable.Name,
