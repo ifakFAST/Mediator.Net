@@ -4,8 +4,10 @@
 //   names            rain                     (value from the placeholder values dictionary)
 //   literals         1.5, 'text', "text", true, false, null
 //   function calls   colorMap(rain)
-//   operators        ?:  ||  &&  == != (=== !==)  < <= > >=  !  unary -  ( )
+//   operators        ?:  ||  &&  == != (=== !==)  < <= > >=  ??  !  unary -  ( )
 // Example: ${colorMap(rain) == '#000000' ? 0.0 : 0.6}
+// Default operator: a ?? b yields b if a is null or cannot be resolved (missing value name or unknown function),
+// e.g. ${colorMap(rain) ?? '#cccccc'}. Unlike in JavaScript, ?? binds tighter than comparisons: rain ?? 0 > 5 means (rain ?? 0) > 5.
 // Note: an expression must not contain the character '}'.
 
 export type PlaceholderFunction = (...args: unknown[]) => unknown
@@ -27,7 +29,7 @@ const placeholderRegex = /\$\{([^}]+)\}/g
 const singlePlaceholderRegex = /^\$\{([^}]+)\}$/
 const numberRegex = /^(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?/
 const identRegex = /^[A-Za-z_]\w*/
-const operators = ['===', '!==', '==', '!=', '<=', '>=', '&&', '||', '<', '>', '!', '-', '?', ':', '(', ')', ',']
+const operators = ['===', '!==', '==', '!=', '<=', '>=', '&&', '||', '??', '<', '>', '!', '-', '?', ':', '(', ')', ',']
 
 function tokenize(expr: string): Token[] {
   const tokens: Token[] = []
@@ -78,7 +80,7 @@ function tokenize(expr: string): Token[] {
   return tokens
 }
 
-// Recursive descent parser, precedence from low to high: ?:  ||  &&  equality  relational  unary  primary
+// Recursive descent parser, precedence from low to high: ?:  ||  &&  equality  relational  ??  unary  primary
 function parse(expr: string): ExprNode {
   const tokens = tokenize(expr)
   let pos = 0
@@ -145,7 +147,8 @@ function parse(expr: string): ExprNode {
     }
     return primary()
   }
-  const relational = binaryLevel(['<', '<=', '>', '>='], unary)
+  const nullish = binaryLevel(['??'], unary)
+  const relational = binaryLevel(['<', '<=', '>', '>='], nullish)
   const equality = binaryLevel(['==', '!=', '===', '!=='], relational)
   const and = binaryLevel(['&&'], equality)
   const or = binaryLevel(['||'], and)
@@ -214,6 +217,18 @@ function evaluate(node: ExprNode, values: Record<string, unknown>, functions: Re
       return node.op === '!' ? !operand : -Number(operand)
     }
     case 'binary': {
+      if (node.op === '??') {
+        let fallbackLeft: unknown
+        try {
+          fallbackLeft = evaluate(node.left, values, functions)
+        } catch (error) {
+          if (!(error instanceof UnresolvedPlaceholder)) {
+            throw error
+          }
+          fallbackLeft = null
+        }
+        return fallbackLeft ?? evaluate(node.right, values, functions)
+      }
       const left = evaluate(node.left, values, functions)
       if (node.op === '&&') {
         return left ? evaluate(node.right, values, functions) : left
