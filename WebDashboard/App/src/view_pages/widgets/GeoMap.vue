@@ -91,6 +91,25 @@ interface GeoRasterLayerConstructor {
 
 declare const GeoRasterLayer: GeoRasterLayerConstructor
 
+// GeoRasterLayer draws tiles asynchronously (setTimeout). For URL (COG) sources, getRasters uses getMap(),
+// which is null if the layer was removed from the map in the meantime (e.g. replaced by the next frame or a reload)
+// and then throws "e.getMap() is null". Skip the tile in that case (getRasters returning null is handled by the library).
+let safeGeoRasterLayerClass: GeoRasterLayerConstructor | null = null
+const getGeoRasterLayerClass = (): GeoRasterLayerConstructor => {
+  if (!safeGeoRasterLayerClass) {
+    const Base: any = GeoRasterLayer
+    safeGeoRasterLayerClass = Base.extend({
+      getRasters(this: any, options: unknown) {
+        if (!this.getMap()) {
+          return Promise.resolve(null)
+        }
+        return Base.prototype.getRasters.call(this, options)
+      },
+    }) as GeoRasterLayerConstructor
+  }
+  return safeGeoRasterLayerClass
+}
+
 //import parseGeoraster from 'georaster'
 //import GeoRasterLayer from 'georaster-layer-for-leaflet'
 
@@ -886,7 +905,7 @@ const loadStaticLayer = async (staticLayer: StaticLayer): Promise<GeoLayer | nul
       const arrayBuffer = await response.arrayBuffer()
       const georaster = await parseGeoraster(arrayBuffer)
 
-      const geoRasterLayer = new GeoRasterLayer({
+      const geoRasterLayer = new (getGeoRasterLayerClass())({
         georaster,
         opacity: 0.9,
         zIndex: 3, // Between tiles (1-2) and main/optional layers (4+)
@@ -1328,7 +1347,7 @@ const setGeoTiffLayerContent = (layerGroup: L.LayerGroup, frame: GeoTiffFrame): 
     throw new Error('GeoRasterLayer not loaded')
   }
 
-  const nextLayer: L.GridLayer = new GeoRasterLayer(options)
+  const nextLayer: L.GridLayer = new (getGeoRasterLayerClass())(options)
 
   // Get current layers before adding the new one
   const currentLayers = layerGroup.getLayers() as L.Layer[]
