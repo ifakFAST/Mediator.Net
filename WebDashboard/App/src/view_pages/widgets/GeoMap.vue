@@ -61,6 +61,14 @@ import {
   type ColorMapRange as ConfigColorMapRange,
 } from './GeoMapConfigTypes'
 import { replacePlaceholders, type PlaceholderFunction } from './GeoMapPlaceholders'
+import {
+  type GeoTiffMosaic,
+  type CustomDrawFunction,
+  validateMosaic,
+  getUsedSourceUrls,
+  loadGeoRasterFromUrl,
+  createMosaicDrawFunction,
+} from './GeoMapMosaic'
 import GeoMapConfigDlgMap from './GeoMapConfigDlgMap.vue'
 import GeoMapConfigDlgLayers from './GeoMapConfigDlgLayers.vue'
 import GeoMapHtmlDialog from './GeoMapHtmlDialog.vue'
@@ -68,10 +76,12 @@ import GeoMapHtmlDialog from './GeoMapHtmlDialog.vue'
 declare const parseGeoraster: (data: ArrayBuffer | Blob | string) => Promise<any>
 
 interface GeoRasterLayerOptions {
-  georaster: any
+  georaster?: any
+  georasters?: any[] // several georasters with identical geometry, values of all bands are concatenated
   opacity?: number
   zIndex?: number
   pixelValuesToColorFn?: (values: number[]) => string | null
+  customDrawFunction?: CustomDrawFunction
   resolution?: number
 }
 
@@ -113,6 +123,7 @@ interface GeoJsonUrl {
 interface GeoTiffUrl {
   type: 'GeoTiffUrl'
   url: string
+  cog?: boolean // if true, the file is a Cloud Optimized GeoTIFF that is streamed via HTTP range requests instead of being downloaded completely
   setVariableValues?: Record<string, string>
   setWidgetTitleVarValues?: Record<string, string>
   opacity?: number
@@ -134,7 +145,9 @@ interface GeoJsonFrame extends GeoContentFrame {
 }
 
 interface GeoTiffFrame extends GeoContentFrame {
-  georaster: any // Type from parseGeoraster
+  georaster?: any // Type from parseGeoraster
+  georasters?: any[] // GeoTiffMosaic: the used sources (empty if no cell is shown)
+  customDrawFunction?: CustomDrawFunction // GeoTiffMosaic: selects the source per pixel
   opacity?: number
   colorMap?: (values: number[]) => string | null
 }
@@ -398,11 +411,29 @@ const getResolvedCenter = (): [number, number] => {
   return [parseFloat(parts[0]), parseFloat(parts[1])]
 }
 
-const fetchUrl = async (url: string, opts?: RequestInit): Promise<Response> => {
-  // const theUrl = `http://localhost:9999${url}`
+const getBackendUrl = (url: string): string => {
+  // return `http://localhost:9999${url}`
   const backend: string = (window.parent as any)['dashboardApp']?.getBackendUrl() || ''
-  const theUrl = backend + url
-  return await fetch(theUrl, opts)
+  return backend + url
+}
+
+const fetchUrl = async (url: string, opts?: RequestInit): Promise<Response> => {
+  return await fetch(getBackendUrl(url), opts)
+}
+
+// Streams a Cloud Optimized GeoTIFF via HTTP range requests (parsed georasters are cached by URL)
+const loadGeoRasterCOG = (url: string): Promise<any> => {
+  // The URL must be absolute: georaster parses the header in a web worker created from a blob: URL,
+  // where relative URLs (e.g. /WebAssets/...) cannot be resolved.
+  const absoluteUrl = new URL(getBackendUrl(url), window.location.href).href
+  return loadGeoRasterFromUrl(absoluteUrl, async (theUrl) => {
+    const georaster = await parseGeoraster(theUrl)
+    const hasGeometry = ['xmin', 'ymax', 'pixelWidth', 'pixelHeight', 'width', 'height'].every((key) => Number.isFinite(georaster?.[key]))
+    if (!hasGeometry || georaster.projection === undefined) {
+      throw new Error(`Failed to read GeoTIFF header from ${theUrl}`)
+    }
+    return georaster
+  })
 }
 
 const initMap = async (): Promise<void> => {
@@ -902,7 +933,7 @@ const loadLayerContent = async (layerObj: NamedLayerType): Promise<void> => {
       updateWidgetTitleVarValues()
     }
 
-    const dataArray: GeoJsonObj[] | GeoJsonUrl[] | GeoTiffUrl[] = await props.backendAsync!('GetGeoData', {
+    const dataArray: GeoJsonObj[] | GeoJsonUrl[] | GeoTiffUrl[] | GeoTiffMosaic[] = await props.backendAsync!('GetGeoData', {
       variable: variable,
       timeRange: props.timeRange,
       frameCount: frameCount,
@@ -940,31 +971,42 @@ const loadLayerContent = async (layerObj: NamedLayerType): Promise<void> => {
         }
 
         try {
-          const fetchStartTime = performance.now()
-          const response = await fetchUrl(geoTiffUrl.url, {
-            signal: abortController.signal,
-          })
-          const fetchEndTime = performance.now()
+          let georaster: any
+          if (geoTiffUrl.cog) {
+            const loadStartTime = performance.now()
+            georaster = await loadGeoRasterCOG(geoTiffUrl.url)
+            console.info(`Loaded COG GeoTiff frame header in ${performance.now() - loadStartTime}ms`)
+          } else {
+            const fetchStartTime = performance.now()
+            const response = await fetchUrl(geoTiffUrl.url, {
+              signal: abortController.signal,
+            })
+            const fetchEndTime = performance.now()
 
-          if (abortController.signal.aborted) {
-            return
+            if (abortController.signal.aborted) {
+              return
+            }
+
+            if (!response.ok) {
+              throw new Error(`Failed to load GeoTiff data: ${response.statusText}`)
+            }
+
+            const arrayBufferStartTime = performance.now()
+            const arrayBuffer = await response.arrayBuffer()
+            const arrayBufferEndTime = performance.now()
+
+            if (abortController.signal.aborted) {
+              return
+            }
+
+            const parseStartTime = performance.now()
+            georaster = await parseGeoraster(arrayBuffer)
+            const parseEndTime = performance.now()
+
+            console.info(
+              `Loaded GeoTiff frame: fetched in ${fetchEndTime - fetchStartTime}ms, arrayBuffer in ${arrayBufferEndTime - arrayBufferStartTime}ms, parsed in ${parseEndTime - parseStartTime}ms`,
+            )
           }
-
-          if (!response.ok) {
-            throw new Error(`Failed to load GeoTiff data: ${response.statusText}`)
-          }
-
-          const arrayBufferStartTime = performance.now()
-          const arrayBuffer = await response.arrayBuffer()
-          const arrayBufferEndTime = performance.now()
-
-          if (abortController.signal.aborted) {
-            return
-          }
-
-          const parseStartTime = performance.now()
-          const georaster = await parseGeoraster(arrayBuffer)
-          const parseEndTime = performance.now()
 
           if (abortController.signal.aborted) {
             return
@@ -977,26 +1019,41 @@ const loadLayerContent = async (layerObj: NamedLayerType): Promise<void> => {
             setVariableValues: geoTiffUrl.setVariableValues,
             setWidgetTitleVarValues: geoTiffUrl.setWidgetTitleVarValues,
           })
-
-          console.info(
-            `Loaded GeoTiff frame: fetched in ${fetchEndTime - fetchStartTime}ms, arrayBuffer in ${arrayBufferEndTime - arrayBufferStartTime}ms, parsed in ${parseEndTime - parseStartTime}ms`,
-          )
         } catch (error: any) {
           console.error(`Failed to load GeoTiff frame: ${error.message}`)
         }
       }
 
-      if (frames.length === 0) {
-        throw new Error(`No valid GeoTiff frames loaded for layer ${layerName}`)
+      showLoadedFrames(layerName, layer, frames, 'GeoTiff')
+    } else if (firstItem.type === 'GeoTiffMosaic') {
+      // Handle GeoTiff mosaic data (composed from several Cloud Optimized GeoTIFFs, see GeoMapMosaic.ts)
+      if (layerType === 'GeoJson') {
+        throw new Error('Expected GeoJson data, but got GeoTiffMosaic data')
       }
 
-      geoContentFrames.value.set(layerName, frames)
-      setGeoTiffLayerContent(layer as L.LayerGroup, frames[0])
-      setFrameVariables(frames[0], layerName, layer)
+      await loadGeoRasterModules()
 
-      if (frames.length > 1 && map.value!.hasLayer(layer)) {
-        startLayerAnimation(layerName)
+      const frames: GeoTiffFrame[] = []
+      const configuredColorMap = getConfiguredColorMap(layerObj)
+      const configuredOpacity = getConfiguredOpacity(layerObj)
+
+      for (const mosaic of dataArray as GeoTiffMosaic[]) {
+        if (abortController.signal.aborted) {
+          return
+        }
+
+        try {
+          const frame = await loadMosaicFrame(mosaic, configuredColorMap, configuredOpacity)
+          if (abortController.signal.aborted) {
+            return
+          }
+          frames.push(frame)
+        } catch (error: any) {
+          console.error(`Failed to load GeoTiffMosaic frame: ${error.message}`)
+        }
       }
+
+      showLoadedFrames(layerName, layer, frames, 'GeoTiffMosaic')
     } else if (firstItem.type === 'GeoJsonUrl') {
       // Handle GeoJSON URL data
       if (layerType === 'GeoTiff') {
@@ -1051,18 +1108,7 @@ const loadLayerContent = async (layerObj: NamedLayerType): Promise<void> => {
         }
       }
 
-      if (frames.length === 0) {
-        throw new Error(`No valid GeoJSON frames loaded for layer ${layerName}`)
-      }
-
-      geoContentFrames.value.set(layerName, frames)
-      setGeoJsonLayerContent(layer as L.GeoJSON, frames[0])
-      setFrameVariables(frames[0], layerName, layer)
-
-      // Start animation if there are multiple frames
-      if (frames.length > 1 && map.value!.hasLayer(layer)) {
-        startLayerAnimation(layerName)
-      }
+      showLoadedFrames(layerName, layer, frames, 'GeoJSON')
     } else {
       // Handle direct GeoJSON data
       if (layerType === 'GeoTiff') {
@@ -1075,14 +1121,7 @@ const loadLayerContent = async (layerObj: NamedLayerType): Promise<void> => {
         setWidgetTitleVarValues: (data as GeoJsonObj).setWidgetTitleVarValues,
       }))
 
-      geoContentFrames.value.set(layerName, frames)
-      setGeoJsonLayerContent(layer as L.GeoJSON, frames[0])
-      setFrameVariables(frames[0], layerName, layer)
-
-      // Start animation if there are multiple frames
-      if (frames.length > 1 && map.value!.hasLayer(layer)) {
-        startLayerAnimation(layerName)
-      }
+      showLoadedFrames(layerName, layer, frames, 'GeoJSON')
     }
   } catch (err: any) {
     // Don't show errors for aborted requests
@@ -1097,6 +1136,63 @@ const loadLayerContent = async (layerObj: NamedLayerType): Promise<void> => {
     if (activeRequests.value.get(layerName) === abortController) {
       activeRequests.value.delete(layerName)
     }
+  }
+}
+
+// Shows the first of the loaded frames and starts the animation if there are several frames
+const showLoadedFrames = (layerName: string, layer: GeoLayer, frames: GeoContentFrame[], kind: string): void => {
+  if (frames.length === 0) {
+    throw new Error(`No valid ${kind} frames loaded for layer ${layerName}`)
+  }
+
+  geoContentFrames.value.set(layerName, frames)
+  setLayerFrameContent(layer, frames[0])
+  setFrameVariables(frames[0], layerName, layer)
+
+  if (frames.length > 1 && map.value!.hasLayer(layer)) {
+    startLayerAnimation(layerName)
+  }
+}
+
+const setLayerFrameContent = (layer: GeoLayer, frame: GeoContentFrame): void => {
+  if (layer instanceof L.GeoJSON) {
+    setGeoJsonLayerContent(layer, frame as GeoJsonFrame)
+  } else {
+    setGeoTiffLayerContent(layer, frame as GeoTiffFrame)
+  }
+}
+
+const loadMosaicFrame = async (
+  mosaic: GeoTiffMosaic,
+  configuredColorMap: ColorMapRangeInput[] | undefined,
+  configuredOpacity: number | undefined,
+): Promise<GeoTiffFrame> => {
+  if (mosaic.type !== 'GeoTiffMosaic') {
+    throw new Error(`Expected GeoTiffMosaic, but got ${mosaic.type}`)
+  }
+  const validationError = validateMosaic(mosaic)
+  if (validationError) {
+    throw new Error(validationError)
+  }
+  const mapColor = createColorMapper(configuredColorMap ?? mosaic.colorMap, mosaic.scale)
+  if (!mapColor) {
+    throw new Error('GeoTiffMosaic requires a color map (layer ColorMap or colorMap in the value)')
+  }
+
+  const loadStartTime = performance.now()
+  const urls = getUsedSourceUrls(mosaic)
+  const georasters = await Promise.all(urls.map((url) => loadGeoRasterCOG(url)))
+  const customDrawFunction = urls.length > 0 ? createMosaicDrawFunction(mosaic, urls, georasters, mapColor) : undefined
+  console.info(
+    `Loaded GeoTiffMosaic frame with ${mosaic.grid.cells.length} cells and ${urls.length} sources in ${performance.now() - loadStartTime}ms`,
+  )
+
+  return {
+    georasters,
+    customDrawFunction,
+    opacity: configuredOpacity ?? mosaic.opacity ?? 0.9,
+    setVariableValues: mosaic.setVariableValues,
+    setWidgetTitleVarValues: mosaic.setWidgetTitleVarValues,
   }
 }
 
@@ -1126,7 +1222,6 @@ const startLayerAnimation = (layerName: string): void => {
   const layer = mainLayers.value[layerName] || optionalLayers.value[layerName]
   if (!layer) return
 
-  const isGeoJson = layer instanceof L.GeoJSON
   const frames = geoContentFrames.value.get(layerName)
 
   if (!frames || frames.length <= 1) return
@@ -1140,14 +1235,14 @@ const startLayerAnimation = (layerName: string): void => {
   }
   animationControllers.value.set(layerName, controller)
 
-  animateLayer(layerName, layer, frames, isGeoJson, controller)
+  animateLayer(layerName, layer, frames, controller)
 
   if (!playPauseControl.value && hasAnimatableLayersFunc()) {
     initPlayPauseControl()
   }
 }
 
-const animateLayer = (layerName: string, layer: GeoLayer, frames: GeoContentFrame[], isGeoJson: boolean, controller: AnimationController): void => {
+const animateLayer = (layerName: string, layer: GeoLayer, frames: GeoContentFrame[], controller: AnimationController): void => {
   const frameInterval = props.config.MapConfig.FrameDelay
 
   const animate = (timestamp: number) => {
@@ -1170,11 +1265,7 @@ const animateLayer = (layerName: string, layer: GeoLayer, frames: GeoContentFram
 
       try {
         // Update the layer with new frame data
-        if (isGeoJson) {
-          setGeoJsonLayerContent(layer as L.GeoJSON, frame as GeoJsonFrame)
-        } else {
-          setGeoTiffLayerContent(layer as L.LayerGroup, frame as GeoTiffFrame)
-        }
+        setLayerFrameContent(layer, frame)
 
         setFrameVariables(frame, layerName, layer)
       } catch (error) {
@@ -1209,12 +1300,27 @@ const stopLayerAnimation = (layerName: string): void => {
 }
 
 const setGeoTiffLayerContent = (layerGroup: L.LayerGroup, frame: GeoTiffFrame): void => {
+  if (frame.georasters && frame.georasters.length === 0) {
+    // GeoTiffMosaic frame without any cell to show
+    layerGroup.clearLayers()
+    return
+  }
+
   const options: GeoRasterLayerOptions = {
-    georaster: frame.georaster,
     opacity: frame.opacity ?? 0.9,
     zIndex: 5, // Main/optional layers above static layers (z-index 3)
-    pixelValuesToColorFn: frame.colorMap,
     resolution: props.config.MapConfig.GeoTiffResolution,
+  }
+
+  if (frame.georasters) {
+    options.georasters = frame.georasters
+    options.customDrawFunction = frame.customDrawFunction
+    // Not used for drawing when customDrawFunction is set, but required by GeoRasterLayer when combining
+    // 4 or more rasters, and it avoids the per tile statistics calculation for single band URL sources:
+    options.pixelValuesToColorFn = () => null
+  } else {
+    options.georaster = frame.georaster
+    options.pixelValuesToColorFn = frame.colorMap
   }
 
   // GeoRasterLayer should be loaded at this point
