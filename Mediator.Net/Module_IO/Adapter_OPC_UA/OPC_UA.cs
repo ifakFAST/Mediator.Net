@@ -10,6 +10,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Ifak.Fast.Mediator.Util;
 using Microsoft.Extensions.Logging;
@@ -464,13 +465,18 @@ public class OPC_UA : AdapterBase
             EndpointUrl = endpointUrl,
             ProfileUris = [TransportProfileUris.UaTcpTransport]
         };
-        var discoveryOptions = new UaApplicationOptions {
-            TimeoutHint = (uint)timeout.TotalMilliseconds,
-        };
 
         printLine($"Discovering OPC UA endpoints at '{endpointUrl}'...");
 
-        GetEndpointsResponse response = await DiscoveryService.GetEndpointsAsync(getEndpointsRequest, loggerFactory, discoveryOptions);
+        TimeSpan discoveryTimeout = TimeSpan.FromMilliseconds(timeout.TotalMilliseconds) + DiscoveryConnectAllowance;
+        GetEndpointsResponse response;
+        try {
+            response = await DiscoveryRequestAsync<GetEndpointsResponse>(endpointUrl, getEndpointsRequest, discoveryTimeout, timeoutHint: (uint)timeout.TotalMilliseconds);
+        }
+        catch (TimeoutException exp) {
+            printLine(exp.Message);
+            throw;
+        }
 
         EndpointDescription[] endpoints = CleanNulls(response.Endpoints).ToArray();
 
@@ -485,6 +491,64 @@ public class OPC_UA : AdapterBase
         }
 
         return endpoints;
+    }
+
+    // Added to the configured Timeout to obtain the total time allowed for a discovery request.
+    // Covers the TCP connect, which is limited to 5 s by Workstation.UaClient (UaTcpConnectionProvider.ConnectTimeout).
+    // A responsive server completes the whole discovery request within milliseconds.
+    private static readonly TimeSpan DiscoveryConnectAllowance = TimeSpan.FromSeconds(5);
+
+    // Replacement for DiscoveryService.GetEndpointsAsync and DiscoveryService.FindServersAsync of Workstation.UaClient.
+    // These open the channel without a cancellation token, and UaClientConnection.OpenAsync then waits for the
+    // server's ACK to the HELLO message without any timeout. A server that still accepts TCP connections but
+    // no longer answers (e.g. hung server application) blocks the call forever, and with it all reading of
+    // this adapter, because ReadDataItems awaits TryConnect.
+    // Here, the whole request is limited by a timeout, and when it expires the channel is aborted, which closes the socket.
+    private async Task<TResponse> DiscoveryRequestAsync<TResponse>(string endpointUrl, IServiceRequest request, TimeSpan timeout, uint timeoutHint) where TResponse : class, IServiceResponse {
+
+        var channel = new ClientSecureChannel(
+            localDescription: new ApplicationDescription { ApplicationName = nameof(DiscoveryService) },
+            certificateStore: null,
+            remoteEndpoint: new EndpointDescription {
+                EndpointUrl = endpointUrl,
+                SecurityMode = MessageSecurityMode.None,
+                SecurityPolicyUri = SecurityPolicyUris.None,
+            },
+            loggerFactory: loggerFactory,
+            options: new ClientSecureChannelOptions { TimeoutHint = timeoutHint });
+
+        using var cts = new CancellationTokenSource(timeout);
+        CancellationToken token = cts.Token;
+
+        try {
+
+            await channel.OpenAsync(token).WaitAsync(token);
+            IServiceResponse response = await channel.RequestAsync(request, token).WaitAsync(token);
+
+            try {
+                await channel.CloseAsync(token).WaitAsync(token);
+            }
+            catch (Exception) {
+                await AbortChannel(channel); // we have the response already, just make sure the socket gets closed
+            }
+
+            return response as TResponse ?? throw new Exception($"Unexpected response type '{response.GetType().Name}' from '{endpointUrl}'");
+        }
+        catch (Exception) when (token.IsCancellationRequested) {
+            await AbortChannel(channel);
+            throw new TimeoutException($"Discovery request to '{endpointUrl}' timed out after {timeout.TotalSeconds:0.#} s");
+        }
+        catch (Exception) {
+            await AbortChannel(channel);
+            throw;
+        }
+    }
+
+    private static async Task AbortChannel(ClientSecureChannel channel) {
+        try {
+            await channel.AbortAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        catch (Exception) { }
     }
 
     // Returns url with scheme and authority (host:port) taken from authorityUrl, or null if not possible.
@@ -924,12 +988,11 @@ public class OPC_UA : AdapterBase
         var request = new FindServersRequest {
             EndpointUrl = LocalDiscoveryServerUrl,
         };
-        var options = new UaApplicationOptions {
-            TimeoutHint = 5000,
-        };
 
         try {
-            FindServersResponse response = await DiscoveryService.FindServersAsync(request, loggerFactory, options);
+            const uint timeoutHint = 5000;
+            TimeSpan findTimeout = TimeSpan.FromMilliseconds(timeoutHint) + DiscoveryConnectAllowance;
+            FindServersResponse response = await DiscoveryRequestAsync<FindServersResponse>(LocalDiscoveryServerUrl, request, findTimeout, timeoutHint);
 
             string[] urls = CleanNulls(response.Servers)
                 .Where(s => s.ApplicationType != ApplicationType.DiscoveryServer) // skip the LDS itself
