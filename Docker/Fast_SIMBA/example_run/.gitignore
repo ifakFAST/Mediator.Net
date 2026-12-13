@@ -1,0 +1,7 @@
+# Secrets and local runtime files - not part of the repository
+.env
+license_simba7.xml
+Config/*
+!Config/README.txt
+Data/*
+!Data/README.txt

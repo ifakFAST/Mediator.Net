@@ -1,0 +1,7 @@
+# The build context is this folder. Only these files go into the image;
+# everything else (DockerBin, build.sh, .env, licenses, ...) is excluded.
+# SIMBA itself comes from the separate named build context "simba" (see build.sh).
+*
+!Dockerfile
+!entrypoint.sh
+!Mediator_*Linux64.tar.gz

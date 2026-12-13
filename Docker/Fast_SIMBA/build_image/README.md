@@ -1,0 +1,59 @@
+# Build the ifakFAST + SIMBA Docker image
+
+The image contains ifakFAST (MediatorCore) and SIMBA# in one container. The ifakFAST Calc module
+starts one SIMBA process per SIMBA calculation. The SIMBA license is **not** part of the image;
+it is mounted at runtime (see `../example_run`).
+
+## Prerequisites
+
+- Linux or WSL2 with Docker (BuildKit/buildx, included in current Docker versions).
+- **ifakFAST Linux x64 release package**, e.g. `Mediator_v2.6.0_Linux64.tar.gz`.
+- **SIMBA Linux export**: the `DockerBin` folder created by SIMBA's `export_for_docker.bat`.
+
+## Steps
+
+1. Copy the ifakFAST package into this folder, keeping its name (`Mediator_*Linux64.tar.gz`,
+   e.g. `Mediator_v2.6.0_Linux64.tar.gz`). There must be exactly one such file.
+   The ifakFAST version for the image tag is read from `Version.txt` inside the archive.
+
+2. Tell the build where the SIMBA export is. Either copy the folder to `./DockerBin`
+   (the default), or create a `.env` file in this folder:
+
+   ```
+   SIMBA_DOCKERBIN=/mnt/d/Simba/SIMBA_7/Docker/DockerBin
+   SIMBA_VERSION=7.5.20
+   ```
+
+   Windows line endings in `.env` are fine. Variables set on the command line take precedence.
+
+3. Build:
+
+   ```
+   ./build.sh
+   ```
+
+   Result: `ifakfast-simba:<ifakFAST version>-simba<SIMBA version>` (e.g. `2.6.0-simba7.5.20`)
+   and `ifakfast-simba:latest` in the local Docker image store.
+
+4. Test the image with `../example_run`: put the SIMBA license there as `license_simba7.xml`, then
+   run `docker compose up -d` and open http://localhost:8082. On the first start, a default
+   configuration is copied into the empty `Config` folder.
+
+5. Optional: push to a registry (builds again and pushes both tags):
+
+   ```
+   REGISTRY=<registry/namespace> ./build.sh --push
+   ```
+
+## Settings
+
+| Variable          | Meaning                                  | Default          |
+|-------------------|------------------------------------------|------------------|
+| `SIMBA_DOCKERBIN` | SIMBA `DockerBin` folder                 | `./DockerBin`    |
+| `SIMBA_VERSION`   | SIMBA version for tag and labels         | `7.5`            |
+| `REGISTRY`        | registry/namespace, required for `--push`| none             |
+| `IMAGE_NAME`      | image name                               | `ifakfast-simba` |
+
+`Mediator_*Linux64.tar.gz`, `DockerBin/` and `.env` are excluded by `.gitignore`.
+Only `Dockerfile`, `entrypoint.sh` and the tar archive are sent to the build (see `.dockerignore`);
+the SIMBA folder is passed separately as the named build context `simba`.

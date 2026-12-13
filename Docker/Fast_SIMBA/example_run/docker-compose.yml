@@ -1,0 +1,33 @@
+# ifakFAST with SIMBA# calculations - run the published image
+# (or a local build from ../build_image/build.sh, tagged ifakfast-simba:latest).
+# To use a registry image, set IFAKFAST_SIMBA_IMAGE (environment or .env file next to this file),
+# e.g. IFAKFAST_SIMBA_IMAGE=<registry>/ifakfast-simba:2.6.0-simba7.5
+#
+# Folder layout next to this file:
+#   Config/              ifakFAST configuration (AppConfig.xml, Model_*.xml, SIMBA projects in Config/Simba/...)
+#                        If it contains no AppConfig.xml, a default configuration is copied into it on first start.
+#   Data/                databases and log files (LogFile.log)
+#   license_simba7.xml   SIMBA network license file (required for SIMBA calculations; needs outbound
+#                        network access to the license server, one license seat per running SIMBA calculation)
+#
+# Usage:  docker compose up -d      then open http://localhost:8082
+#         docker compose down
+#
+# In SIMBA calculations reference projects with the container path, e.g. /app/Config/Simba/MyPlant/MyPlant.simu
+
+services:
+
+  fast_simba:
+    image: ${IFAKFAST_SIMBA_IMAGE:-ifakfast-simba:latest}
+    container_name: fast_simba
+    hostname: fast-simba
+    ports:
+      - "8082:8082"          # host:container, change the left side to use another host port
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    stop_grace_period: 60s   # time for the Calc module to shut down running SIMBA instances cleanly
+    volumes:
+      - ./Config:/app/Config
+      - ./Data:/app/Data
+      - ./license_simba7.xml:/app/Simba/license_simba7.xml:ro

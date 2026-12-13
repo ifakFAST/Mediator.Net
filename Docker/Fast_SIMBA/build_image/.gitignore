@@ -1,0 +1,5 @@
+# Build inputs - not part of the repository
+.env
+DockerBin/
+Mediator_*Linux64.tar.gz
+PUBLISH.md
