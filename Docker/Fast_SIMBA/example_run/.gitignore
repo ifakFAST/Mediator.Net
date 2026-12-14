@@ -5,3 +5,5 @@ Config/*
 !Config/README.txt
 Data/*
 !Data/README.txt
+AssemblyCache/*
+!AssemblyCache/README.txt

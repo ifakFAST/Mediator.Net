@@ -22,6 +22,7 @@ it is mounted at runtime (see `../example_run`).
    ```
    SIMBA_DOCKERBIN=/mnt/d/Simba/SIMBA_7/Docker/DockerBin
    SIMBA_VERSION=7.5.20
+   BUILD_REV=1
    ```
 
    Windows line endings in `.env` are fine. Variables set on the command line take precedence.
@@ -32,14 +33,18 @@ it is mounted at runtime (see `../example_run`).
    ./build.sh
    ```
 
-   Result: `ifakfast-simba:<ifakFAST version>-simba<SIMBA version>` (e.g. `2.6.0-simba7.5.20`)
-   and `ifakfast-simba:latest` in the local Docker image store.
+   Result: `fast-simba:fast<ifakFAST version>-simba<SIMBA version>-rev<BUILD_REV>`
+   (e.g. `fast2.6.0-simba7.5.20-rev1`) in the local Docker image store. No `latest` tag is created.
+   Increase `BUILD_REV` when the image changes (e.g. Dockerfile or entrypoint) while the ifakFAST
+   and SIMBA versions stay the same; reset it to 1 when one of those versions changes.
 
-4. Test the image with `../example_run`: put the SIMBA license there as `license_simba7.xml`, then
+4. Test the image with `../example_run`: set `image:` in `../example_run/docker-compose.yml` to the
+   tag from step 3 (e.g. `fast-simba:fast2.6.0-simba7.5.20-rev1`),
+   put the SIMBA license there as `license_simba7.xml`, then
    run `docker compose up -d` and open http://localhost:8082. On the first start, a default
    configuration is copied into the empty `Config` folder.
 
-5. Optional: push to a registry (builds again and pushes both tags):
+5. Optional: push to a registry (builds again and pushes only the versioned tag, never `latest`):
 
    ```
    REGISTRY=<registry/namespace> ./build.sh --push
@@ -51,8 +56,9 @@ it is mounted at runtime (see `../example_run`).
 |-------------------|------------------------------------------|------------------|
 | `SIMBA_DOCKERBIN` | SIMBA `DockerBin` folder                 | `./DockerBin`    |
 | `SIMBA_VERSION`   | SIMBA version for tag and labels         | `7.5`            |
+| `BUILD_REV`       | image build revision for tag and labels  | `1`              |
 | `REGISTRY`        | registry/namespace, required for `--push`| none             |
-| `IMAGE_NAME`      | image name                               | `ifakfast-simba` |
+| `IMAGE_NAME`      | image name                               | `fast-simba`     |
 
 `Mediator_*Linux64.tar.gz`, `DockerBin/` and `.env` are excluded by `.gitignore`.
 Only `Dockerfile`, `entrypoint.sh` and the tar archive are sent to the build (see `.dockerignore`);

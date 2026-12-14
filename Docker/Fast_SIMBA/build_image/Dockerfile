@@ -21,13 +21,15 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0
 
 ARG FAST_VERSION=unknown
 ARG SIMBA_VERSION=unknown
+ARG BUILD_REV=0
 LABEL org.opencontainers.image.title="ifakFAST with SIMBA#" \
       org.opencontainers.image.description="ifakFAST (Mediator.Net) with SIMBA# calculations in one container" \
       org.opencontainers.image.vendor="ifak e.V." \
-      org.opencontainers.image.version="${FAST_VERSION}-simba${SIMBA_VERSION}" \
+      org.opencontainers.image.version="fast${FAST_VERSION}-simba${SIMBA_VERSION}-rev${BUILD_REV}" \
       org.opencontainers.image.source="https://github.com/ifakFAST/Mediator.Net" \
       eu.ifak.fast.version="${FAST_VERSION}" \
-      eu.ifak.simba.version="${SIMBA_VERSION}"
+      eu.ifak.simba.version="${SIMBA_VERSION}" \
+      eu.ifak.build.revision="${BUILD_REV}"
 
 # tar + certificates for ifakFAST,
 # Avalonia (X11, software rendering) + Xvfb + fonts + native runtime deps for SIMBA

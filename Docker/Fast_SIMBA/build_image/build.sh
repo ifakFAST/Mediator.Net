@@ -10,8 +10,11 @@
 # .env may have Windows line endings):
 #   SIMBA_DOCKERBIN  SIMBA's DockerBin folder (export_for_docker.bat)   default: ./DockerBin
 #   SIMBA_VERSION    SIMBA version for tag and labels                    default: 7.5
-#   REGISTRY         registry/namespace, e.g. ghcr.io/ifak              default: none (local only)
-#   IMAGE_NAME       image name                                          default: ifakfast-simba
+#   BUILD_REV        revision of the image build for the same ifakFAST   default: 1
+#                    and SIMBA versions (increase on Dockerfile/entrypoint changes)
+#   REGISTRY         registry/namespace for --push, e.g. ghcr.io/ifak   default: none
+#                    (local builds never use it: always plain $IMAGE_NAME)
+#   IMAGE_NAME       image name                                          default: fast-simba
 # Required next to this script: exactly one ifakFAST Linux x64 export named Mediator_*Linux64.tar.gz,
 # e.g. Mediator_v2.6.0_Linux64.tar.gz or Mediator_Linux64.tar.gz.
 # The ifakFAST version is read from Version.txt inside that archive.
@@ -36,7 +39,8 @@ fi
 
 SIMBA_DOCKERBIN=${SIMBA_DOCKERBIN:-./DockerBin}
 SIMBA_VERSION=${SIMBA_VERSION:-7.5}
-IMAGE_NAME=${IMAGE_NAME:-ifakfast-simba}
+BUILD_REV=${BUILD_REV:-1}
+IMAGE_NAME=${IMAGE_NAME:-fast-simba}
 REGISTRY=${REGISTRY:-}
 
 # Exactly one Mediator archive, e.g. Mediator_v2.6.0_Linux64.tar.gz or Mediator_Linux64.tar.gz
@@ -51,22 +55,28 @@ done
 
 # Version.txt contains e.g. "2026.10.22_2.6.0" -> "2.6.0"
 FAST_VERSION=$(tar -xzOf "$TARBALL" Version.txt | tr -d '\r\n' | sed 's/.*_//')
-TAG="${FAST_VERSION}-simba${SIMBA_VERSION}"
+case "$BUILD_REV" in *[!0-9]*|'') echo "BUILD_REV must be a number, e.g. 1 (got '$BUILD_REV')" >&2; exit 1 ;; esac
+TAG="fast${FAST_VERSION}-simba${SIMBA_VERSION}-rev${BUILD_REV}"
 
+# Only the versioned tag is ever created, never "latest".
+# Push: with the registry prefix. Local: plain image name without registry.
 if [ "${1:-}" = "--push" ]; then
     [ -n "$REGISTRY" ] || { echo "Set REGISTRY to push, e.g. REGISTRY=ghcr.io/ifak ./build.sh --push" >&2; exit 1; }
     OUTPUT=--push
+    REPO=$REGISTRY/$IMAGE_NAME
+    TAGS="-t $REPO:$TAG"
 else
     OUTPUT=--load
+    REPO=$IMAGE_NAME
+    TAGS="-t $REPO:$TAG"
 fi
-REPO=${REGISTRY:+$REGISTRY/}$IMAGE_NAME
 
-echo "Building $REPO:$TAG (ifakFAST $FAST_VERSION from $TARBALL, SIMBA $SIMBA_VERSION from $SIMBA_DOCKERBIN)"
+echo "Building $REPO:$TAG (ifakFAST $FAST_VERSION from $TARBALL, SIMBA $SIMBA_VERSION from $SIMBA_DOCKERBIN, rev $BUILD_REV)"
 docker buildx build . \
     --build-context simba="$SIMBA_DOCKERBIN" \
     --build-arg MEDIATOR_TARBALL="$TARBALL" \
     --build-arg FAST_VERSION="$FAST_VERSION" \
     --build-arg SIMBA_VERSION="$SIMBA_VERSION" \
-    -t "$REPO:$TAG" \
-    -t "$REPO:latest" \
+    --build-arg BUILD_REV="$BUILD_REV" \
+    $TAGS \
     $OUTPUT

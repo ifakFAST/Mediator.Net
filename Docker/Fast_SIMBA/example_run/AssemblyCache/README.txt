@@ -1,0 +1,1 @@
+Contains cached binaries, i.e. created from converter models.

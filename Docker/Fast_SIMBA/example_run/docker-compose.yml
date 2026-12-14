@@ -1,7 +1,7 @@
-# ifakFAST with SIMBA# calculations - run the published image
-# (or a local build from ../build_image/build.sh, tagged ifakfast-simba:latest).
-# To use a registry image, set IFAKFAST_SIMBA_IMAGE (environment or .env file next to this file),
-# e.g. IFAKFAST_SIMBA_IMAGE=<registry>/ifakfast-simba:2.6.0-simba7.5
+# ifakFAST with SIMBA# calculations - run the published image or a local build from ../build_image/build.sh.
+# The image is given with its explicit version tag below (there is no "latest" tag):
+#   fast-simba:fast2.6.0-simba7.5.21-rev1                     local build
+#   ghcr.io/ifakfast/fast-simba:fast2.6.0-simba7.5.21-rev1    published image in the registry
 #
 # Folder layout next to this file:
 #   Config/              ifakFAST configuration (AppConfig.xml, Model_*.xml, SIMBA projects in Config/Simba/...)
@@ -9,16 +9,17 @@
 #   Data/                databases and log files (LogFile.log)
 #   license_simba7.xml   SIMBA network license file (required for SIMBA calculations; needs outbound
 #                        network access to the license server, one license seat per running SIMBA calculation)
+#   simba_config.xml     SIMBA local settings (solver options, units, search paths), mounted to /app/Simba/localSettings/config.xml
 #
 # Usage:  docker compose up -d      then open http://localhost:8082
 #         docker compose down
 #
-# In SIMBA calculations reference projects with the container path, e.g. /app/Config/Simba/MyPlant/MyPlant.simu
+# In SIMBA calculations reference projects with the container path, e.g. /app/Config/Simba/MyPlant.simu
 
 services:
 
   fast_simba:
-    image: ${IFAKFAST_SIMBA_IMAGE:-ifakfast-simba:latest}
+    image: fast-simba:fast2.6.0-simba7.5.21-rev1
     container_name: fast_simba
     hostname: fast-simba
     ports:
@@ -30,4 +31,6 @@ services:
     volumes:
       - ./Config:/app/Config
       - ./Data:/app/Data
+      - ./AssemblyCache:/app/Simba/assemblyCache7
       - ./license_simba7.xml:/app/Simba/license_simba7.xml:ro
+      - ./simba_config.xml:/app/Simba/localSettings/config.xml
