@@ -9,6 +9,6 @@ When you provide your own AppConfig.xml, it needs these settings for the contain
     <NamedValue name="simba-location" value="/app/Simba/simba"/>
 
 Put SIMBA projects into a subfolder, e.g. ./Config/simba/, and reference them in the
-calculation definition with the container path (e.g. /app/Config/simba/MyPlant.simu),
+calculation definition with the container path (e.g. /app/Config/simba/Process.simu),
 so that the projects survive container rebuilds. The states of SIMBA calculations
 are stored in ./Data (State_*.ssi).

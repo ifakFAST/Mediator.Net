@@ -18,12 +18,12 @@
 # Usage:  docker compose up -d      then open http://localhost:8082
 #         docker compose down
 #
-# In SIMBA calculations reference projects with the container path, e.g. /app/Config/simba/MyPlant.simu
+# In SIMBA calculations reference projects with the container path, e.g. /app/Config/simba/Process.simu
 
 services:
 
   fast_simba:
-    image: fast-simba:fast2.6.0-simba7.5.21-rev1
+    image: ghcr.io/ifakfast/fast-simba:fast2.6.0-simba7.5.21-rev1
     container_name: fast_simba
     hostname: fast-simba
     ports:

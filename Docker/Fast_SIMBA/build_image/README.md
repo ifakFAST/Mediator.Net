@@ -16,12 +16,12 @@ it is mounted at runtime (see `../example_run`).
    e.g. `Mediator_v2.6.0_Linux64.tar.gz`). There must be exactly one such file.
    The ifakFAST version for the image tag is read from `Version.txt` inside the archive.
 
-2. Tell the build where the SIMBA export is. Either copy the folder to `./DockerBin`
-   (the default), or create a `.env` file in this folder:
+2. Tell the build the SIMBA version (required) and where the SIMBA export is (copy the folder
+   to `./DockerBin`, the default, or set `SIMBA_DOCKERBIN`), e.g. in a `.env` file in this folder:
 
    ```
    SIMBA_DOCKERBIN=/mnt/d/Simba/SIMBA_7/Docker/DockerBin
-   SIMBA_VERSION=7.5.21
+   SIMBA_VERSION=7.5.22
    BUILD_REV=1
    ```
 
@@ -34,12 +34,12 @@ it is mounted at runtime (see `../example_run`).
    ```
 
    Result: `fast-simba:fast<ifakFAST version>-simba<SIMBA version>-rev<BUILD_REV>`
-   (e.g. `fast2.6.0-simba7.5.21-rev1`) in the local Docker image store. No `latest` tag is created.
+   (e.g. `fast2.6.0-simba7.5.22-rev1`) in the local Docker image store. No `latest` tag is created.
    Increase `BUILD_REV` when the image changes (e.g. Dockerfile or entrypoint) while the ifakFAST
    and SIMBA versions stay the same; reset it to 1 when one of those versions changes.
 
 4. Test the image with `../example_run`: set `image:` in `../example_run/docker-compose.yml` to the
-   tag from step 3 (e.g. `fast-simba:fast2.6.0-simba7.5.21-rev1`),
+   tag from step 3 (e.g. `fast-simba:fast2.6.0-simba7.5.22-rev1`),
    put the SIMBA license there as `license_simba7.xml`, then
    run `docker compose up -d` and open http://localhost:8082. On the first start, a default
    configuration is copied into the empty `Config` folder.
@@ -58,7 +58,7 @@ it is mounted at runtime (see `../example_run`).
 | Variable          | Meaning                                  | Default          |
 |-------------------|------------------------------------------|------------------|
 | `SIMBA_DOCKERBIN` | SIMBA `DockerBin` folder                 | `./DockerBin`    |
-| `SIMBA_VERSION`   | SIMBA version for tag and labels         | `7.5`            |
+| `SIMBA_VERSION`   | SIMBA version for tag and labels         | required         |
 | `BUILD_REV`       | image build revision for tag and labels  | `1`              |
 | `REGISTRY`        | registry/namespace, required for `--push`| none             |
 | `IMAGE_NAME`      | image name                               | `fast-simba`     |

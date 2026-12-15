@@ -8,8 +8,8 @@
 #
 # Settings (environment variables or .env file next to this script; environment variables win,
 # .env may have Windows line endings):
-#   SIMBA_DOCKERBIN  SIMBA's DockerBin folder (export_for_docker.bat)   default: ./DockerBin
-#   SIMBA_VERSION    SIMBA version for tag and labels                    default: 7.5
+#   SIMBA_DOCKERBIN  SIMBA's DockerBin folder (export_for_docker.bat)    default: ./DockerBin
+#   SIMBA_VERSION    SIMBA version for tag and labels, e.g. 7.5.22       required
 #   BUILD_REV        revision of the image build for the same ifakFAST   default: 1
 #                    and SIMBA versions (increase on Dockerfile/entrypoint changes)
 #   REGISTRY         registry/namespace for --push                       default: none
@@ -38,7 +38,7 @@ if [ -f .env ]; then
 fi
 
 SIMBA_DOCKERBIN=${SIMBA_DOCKERBIN:-./DockerBin}
-SIMBA_VERSION=${SIMBA_VERSION:-7.5}
+SIMBA_VERSION=${SIMBA_VERSION:-}
 BUILD_REV=${BUILD_REV:-1}
 IMAGE_NAME=${IMAGE_NAME:-fast-simba}
 REGISTRY=${REGISTRY:-}
@@ -51,6 +51,7 @@ for f in Mediator_*Linux64.tar.gz; do
     TARBALL=$f
 done
 [ -n "$TARBALL" ] || { echo "Missing Mediator_*Linux64.tar.gz (e.g. Mediator_v2.6.0_Linux64.tar.gz)" >&2; exit 1; }
+[ -n "$SIMBA_VERSION" ] || { echo "Set SIMBA_VERSION, e.g. SIMBA_VERSION=7.5.22 ./build.sh (or in .env)" >&2; exit 1; }
 [ -f "$SIMBA_DOCKERBIN/simba.dll" ] || { echo "No SIMBA export in $SIMBA_DOCKERBIN (simba.dll missing)" >&2; exit 1; }
 
 # Version.txt contains e.g. "2026.10.22_2.6.0" -> "2.6.0"

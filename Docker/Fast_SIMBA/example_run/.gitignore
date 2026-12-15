@@ -3,6 +3,9 @@
 license_simba7.xml
 Config/*
 !Config/README.txt
+!Config/simba/
+Config/simba/*
+!Config/simba/Process.simu
 Data/*
 !Data/README.txt
 AssemblyCache/*
