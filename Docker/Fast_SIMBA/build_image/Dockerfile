@@ -68,13 +68,18 @@ ARG MEDIATOR_TARBALL=Mediator_Linux64.tar.gz
 COPY ./${MEDIATOR_TARBALL} /app/Mediator_Linux64.tar.gz
 # The example Config/Data from the archive become the defaults for the first start
 # (see entrypoint.sh), with the two settings required inside the container.
+# The Windows-only comment on the simba-location line (license file next to Run.bat) is replaced
+# by one that fits the container. The final grep checks fail the build if the archive's
+# AppConfig.xml no longer matches these patterns.
 RUN tar -xzf Mediator_Linux64.tar.gz && rm Mediator_Linux64.tar.gz \
     && mkdir -p Defaults && mv Config Data Defaults/ && mkdir Config Data \
     && sed -i -e 's|name="listen-host" value="[^"]*"|name="listen-host" value="0.0.0.0"|' \
               -e 's|name="simba-location" value="[^"]*"|name="simba-location" value="/app/Simba/simba"|' \
+              -e '/name="simba-location"/s|<!--.*-->|<!-- SIMBA license file: /app/Simba/license_simba7.xml (mounted from the host) -->|' \
               Defaults/Config/AppConfig.xml \
     && grep -q 'name="listen-host" value="0.0.0.0"' Defaults/Config/AppConfig.xml \
-    && grep -q 'name="simba-location" value="/app/Simba/simba"' Defaults/Config/AppConfig.xml
+    && grep -q 'name="simba-location" value="/app/Simba/simba"' Defaults/Config/AppConfig.xml \
+    && ! grep -q 'Run.bat' Defaults/Config/AppConfig.xml
 
 # SIMBA (from the named build context "simba" = SIMBA's DockerBin folder).
 # The apphost "simba" comes from a Windows file system without the executable bit.
