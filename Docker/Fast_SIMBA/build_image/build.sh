@@ -12,8 +12,8 @@
 #   SIMBA_VERSION    SIMBA version for tag and labels                    default: 7.5
 #   BUILD_REV        revision of the image build for the same ifakFAST   default: 1
 #                    and SIMBA versions (increase on Dockerfile/entrypoint changes)
-#   REGISTRY         registry/namespace for --push, e.g. ghcr.io/ifak   default: none
-#                    (local builds never use it: always plain $IMAGE_NAME)
+#   REGISTRY         registry/namespace for --push                       default: none
+#                    (e.g. ghcr.io/ifakfast; local builds never use it: always plain $IMAGE_NAME)
 #   IMAGE_NAME       image name                                          default: fast-simba
 # Required next to this script: exactly one ifakFAST Linux x64 export named Mediator_*Linux64.tar.gz,
 # e.g. Mediator_v2.6.0_Linux64.tar.gz or Mediator_Linux64.tar.gz.
@@ -61,7 +61,7 @@ TAG="fast${FAST_VERSION}-simba${SIMBA_VERSION}-rev${BUILD_REV}"
 # Only the versioned tag is ever created, never "latest".
 # Push: with the registry prefix. Local: plain image name without registry.
 if [ "${1:-}" = "--push" ]; then
-    [ -n "$REGISTRY" ] || { echo "Set REGISTRY to push, e.g. REGISTRY=ghcr.io/ifak ./build.sh --push" >&2; exit 1; }
+    [ -n "$REGISTRY" ] || { echo "Set REGISTRY to push, e.g. REGISTRY=ghcr.io/ifakfast ./build.sh --push" >&2; exit 1; }
     OUTPUT=--push
     REPO=$REGISTRY/$IMAGE_NAME
     TAGS="-t $REPO:$TAG"

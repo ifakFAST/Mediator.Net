@@ -4,17 +4,21 @@
 #   ghcr.io/ifakfast/fast-simba:fast2.6.0-simba7.5.21-rev1    published image in the registry
 #
 # Folder layout next to this file:
-#   Config/              ifakFAST configuration (AppConfig.xml, Model_*.xml, SIMBA projects in Config/Simba/...)
+#   Config/              ifakFAST configuration (AppConfig.xml, Model_*.xml, SIMBA projects in Config/simba/...)
 #                        If it contains no AppConfig.xml, a default configuration is copied into it on first start.
-#   Data/                databases and log files (LogFile.log)
+#   Data/                databases, log files (LogFile.log) and SIMBA calculation states (State_*.ssi)
+#   AssemblyCache/       SIMBA's cache of compiled models, kept so that models are not compiled again
+#                        after every container rebuild (can be emptied at any time)
 #   license_simba7.xml   SIMBA network license file (required for SIMBA calculations; needs outbound
-#                        network access to the license server, one license seat per running SIMBA calculation)
+#                        network access to the license server, one license seat per running SIMBA calculation).
+#                        Must exist before the first start, otherwise Docker creates a directory with this name.
 #   simba_config.xml     SIMBA local settings (solver options, units, search paths), mounted to /app/Simba/localSettings/config.xml
+#                        (starts empty: SIMBA uses its defaults)
 #
 # Usage:  docker compose up -d      then open http://localhost:8082
 #         docker compose down
 #
-# In SIMBA calculations reference projects with the container path, e.g. /app/Config/Simba/MyPlant.simu
+# In SIMBA calculations reference projects with the container path, e.g. /app/Config/simba/MyPlant.simu
 
 services:
 

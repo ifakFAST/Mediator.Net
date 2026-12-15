@@ -11,8 +11,12 @@
 #      (framework-dependent, linux-x64). build.sh passes it in as the named build context "simba"
 #      (--build-context simba=$SIMBA_DOCKERBIN).
 #
-# Runtime mounts: /app/Config, /app/Data and the SIMBA license /app/Simba/license_simba7.xml
-# (see ../example_run/docker-compose.yml).
+# Runtime mounts (see ../example_run/docker-compose.yml):
+#   /app/Config                          ifakFAST configuration and SIMBA projects
+#   /app/Data                            databases, log files, SIMBA calculation states
+#   /app/Simba/license_simba7.xml        SIMBA license (required for SIMBA calculations)
+#   /app/Simba/assemblyCache7            optional: SIMBA's cache of compiled models
+#   /app/Simba/localSettings/config.xml  optional: SIMBA local settings
 # If /app/Config contains no AppConfig.xml, entrypoint.sh copies a default configuration into it
 # (Dashboard "listen-host" = 0.0.0.0, Calc "simba-location" = /app/Simba/simba).
 
